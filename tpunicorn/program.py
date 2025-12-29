@@ -503,6 +503,96 @@ def podrun(tpu, zone, project, include_local, clean_up, cwd, command):
 @click.argument('tpu', type=click.STRING, autocompletion=complete_tpu_id)
 @tpu_zone_option()
 @click.option('-p', '--project', type=click.STRING, default=None)
+@click.argument('source', type=click.STRING)
+@click.argument('dest', type=click.STRING)
+@click.option('--dry-run', is_flag=True, help='Show what would be transferred without actually doing it.')
+@click.option('-e', '--exclude', type=click.STRING, multiple=True,
+              help='Exclude files matching pattern (can be specified multiple times).')
+@click.option('-d', '--delete', is_flag=True,
+              help='Delete extraneous files from destination dirs.')
+@click.option('-w', '--worker', type=click.STRING, default=None,
+              help='Only rsync to specific worker(s). Can be a single number or comma-separated list (e.g., "0" or "0,1,2").')
+def rsync(tpu, zone, project, source, dest, dry_run, exclude, delete, worker):
+  """Rsync files from local machine to TPU VM(s).
+
+  Examples:
+
+    pu rsync my-tpu ./local/path /remote/path
+
+    pu rsync my-tpu ./src /home/user/src --exclude '*.pyc' --exclude '__pycache__'
+
+    pu rsync my-tpu ./code /home/user/code --delete
+
+    pu rsync my-tpu ./data /home/user/data -w 0,1
+  """
+  tpu = tpunicorn.get_tpu(tpu=tpu, zone=zone, project=project)
+  hosts = tpunicorn.tpu.parse_tpu_ips(tpu)
+  hosts = [host for host in hosts if host]
+
+  if len(hosts) <= 0:
+    raise click.ClickException('No SSHable IPs found for TPU {}'.format(tpunicorn.tpu.parse_tpu_id(tpu)))
+
+  # Filter to specific workers if requested
+  if worker is not None:
+    worker_indices = [int(w.strip()) for w in worker.split(',')]
+    filtered_hosts = []
+    for idx in worker_indices:
+      if idx < len(hosts):
+        filtered_hosts.append(hosts[idx])
+      else:
+        click.echo('Warning: worker {} does not exist (only {} workers available)'.format(idx, len(hosts)), err=True)
+    hosts = filtered_hosts
+    if len(hosts) <= 0:
+      raise click.ClickException('No valid workers specified')
+
+  # Build rsync command options
+  rsync_opts = ['-avz', '--progress']
+  if dry_run:
+    rsync_opts.append('--dry-run')
+  if delete:
+    rsync_opts.append('--delete')
+  for pattern in exclude:
+    rsync_opts.append('--exclude={}'.format(shell_escape(pattern)))
+
+  rsync_opts_str = ' '.join(rsync_opts)
+
+  click.echo('Rsyncing {} to {} on {} host(s)...'.format(source, dest, len(hosts)))
+  for i, host in enumerate(hosts):
+    click.echo('  Worker {}: {}'.format(i, host))
+
+  import subprocess
+  import concurrent.futures
+
+  def rsync_to_host(host, worker_idx):
+    cmd = 'rsync {} {} {}:{}'.format(rsync_opts_str, shell_escape(source), host, shell_escape(dest))
+    click.echo('\n[Worker {}] Running: {}'.format(worker_idx, cmd))
+    result = subprocess.run(cmd, shell=True)
+    return host, worker_idx, result.returncode
+
+  # Run rsync in parallel to all hosts
+  with concurrent.futures.ThreadPoolExecutor(max_workers=len(hosts)) as executor:
+    futures = [executor.submit(rsync_to_host, host, i) for i, host in enumerate(hosts)]
+    results = [f.result() for f in concurrent.futures.as_completed(futures)]
+
+  # Report results
+  click.echo('\n' + '='*50)
+  click.echo('Rsync completed:')
+  failed = []
+  for host, worker_idx, returncode in sorted(results, key=lambda x: x[1]):
+    if returncode == 0:
+      click.secho('  Worker {}: SUCCESS'.format(worker_idx), fg='green')
+    else:
+      click.secho('  Worker {}: FAILED (exit code {})'.format(worker_idx, returncode), fg='red')
+      failed.append(worker_idx)
+
+  if failed:
+    raise click.ClickException('Rsync failed for worker(s): {}'.format(', '.join(map(str, failed))))
+
+
+@cli.command()
+@click.argument('tpu', type=click.STRING, autocompletion=complete_tpu_id)
+@tpu_zone_option()
+@click.option('-p', '--project', type=click.STRING, default=None)
 @click.option('--dry-run', is_flag=True)
 @click.option('-i', '--interval', type=click.INT, default=30, metavar='<seconds>',
               help='How often to check the TPU. (default: 30 seconds)')

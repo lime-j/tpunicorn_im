@@ -326,6 +326,88 @@ Options:
   --help                          Show this message and exit.
 ```
 
+### `pu podrun`
+
+Run a command on every TPU VM in a pod via SSH. This is useful for TPU pods
+where you need to execute the same command across all workers simultaneously.
+
+```
+Usage: tpunicorn podrun [OPTIONS] TPU [COMMAND]...
+
+  Run a command on every TPU VM in a pod via SSH.
+
+Options:
+  -z, --zone                      TPU zone (full name or abbreviation)
+  -p, --project TEXT              GCP project ID
+  -i, --include-local             Include local host (127.0.0.1) in the host list.
+  -c, --clean-up                  Clean up temporary TPU files before executing
+                                  the command.
+  -w, --cwd                       Run the command in the current working
+                                  directory on every host.
+  --help                          Show this message and exit.
+```
+
+**Examples:**
+
+```sh
+# Run a command on all TPU VMs in a pod
+pu podrun my-tpu -- echo hello
+
+# Run a command in the current working directory on all hosts
+pu podrun my-tpu -w -- python train.py
+
+# Clean up TPU temp files before running a command
+pu podrun my-tpu -c -- python train.py
+
+# Include local host in the execution
+pu podrun my-tpu -i -- nvidia-smi
+```
+
+**Note:** Requires the `fabric` library. Install with `pip install fabric`.
+
+### `pu rsync`
+
+Rsync files from the local machine to one or more TPU VMs. Files are
+transferred in parallel to all workers for efficiency.
+
+```
+Usage: tpunicorn rsync [OPTIONS] TPU SOURCE DEST
+
+  Rsync files from local machine to TPU VM(s).
+
+Options:
+  -z, --zone                      TPU zone (full name or abbreviation)
+  -p, --project TEXT              GCP project ID
+  --dry-run                       Show what would be transferred without
+                                  actually doing it.
+  -e, --exclude TEXT              Exclude files matching pattern (can be
+                                  specified multiple times).
+  -d, --delete                    Delete extraneous files from destination dirs.
+  -w, --worker TEXT               Only rsync to specific worker(s). Can be a
+                                  single number or comma-separated list
+                                  (e.g., "0" or "0,1,2").
+  --help                          Show this message and exit.
+```
+
+**Examples:**
+
+```sh
+# Basic rsync to all TPU workers
+pu rsync my-tpu ./local/path /remote/path
+
+# Rsync with exclusions
+pu rsync my-tpu ./src /home/user/src --exclude '*.pyc' --exclude '__pycache__'
+
+# Sync and delete removed files from destination
+pu rsync my-tpu ./code /home/user/code --delete
+
+# Only sync to specific workers (0 and 1)
+pu rsync my-tpu ./data /home/user/data -w 0,1
+
+# Preview what would be transferred (dry run)
+pu rsync my-tpu ./project /home/user/project --dry-run
+```
+
 ## Troubleshooting
 
 1. Ensure your project is set
